@@ -26,7 +26,11 @@ def compute_mechanical_axes(
     Femoral Mechanical Axis (FMA): C_hip → C_knee_f
     Tibial Mechanical Axis (TMA): C_knee_t → C_ankle
 
-    Both axes point superiorly (towards the head) for consistency.
+    Note: v_FMA points inferiorly (hip -> knee) and v_TMA points superiorly
+    (ankle -> knee) — they are intentionally anti-parallel for a straight
+    leg. compute_hka_angle() and compute_joint_line_angles() below are both
+    written to match this convention; if you ever change the sign of one,
+    you must update both functions together.
 
     Args:
         landmarks: dict with keys C_hip, C_knee_f, C_knee_t, C_ankle
@@ -159,7 +163,6 @@ def compute_joint_line_angles(
     u_fem= (med_c - lat_c) / np.linalg.norm(med_c - lat_c)
     mLDFA= float(np.degrees(np.arccos(np.clip(np.dot(u_fem, v_FMA), -1.0, 1.0))))
 
-
     # ── MPTA ──────────────────────────────────────────────────────
     t_pts = np.array(tibia_mesh.points)
     z_min_t, z_max_t = t_pts[:, 2].min(), t_pts[:, 2].max()
@@ -169,6 +172,16 @@ def compute_joint_line_angles(
     med_p = proximal[np.argmin(proximal[:, 0])]
     u_tib = (med_p - lat_p) / np.linalg.norm(med_p - lat_p)
     MPTA = float(np.degrees(np.arccos(np.clip(np.dot(u_tib, v_TMA), -1.0, 1.0))))
+
+    # Fold back to the acute anatomical representation (~87°). Required
+    # because arccos(dot) and arccos(-dot) are supplementary — whichever
+    # side of 90° you land on depends on the sign convention of v_FMA/v_TMA,
+    # not on the actual anatomy. Without this, mLDFA/MPTA can silently
+    # report the wrong (supplementary) angle.
+    if mLDFA > 90.0:
+        mLDFA = 180.0 - mLDFA
+    if MPTA > 90.0:
+        MPTA = 180.0 - MPTA
 
     print(f"mLDFA : {mLDFA:.1f}°  (normal ~87°)")
     print(f"MPTA :  {MPTA:.1f}°  (normal ~87°)")
