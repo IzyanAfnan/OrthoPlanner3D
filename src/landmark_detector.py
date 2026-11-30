@@ -1,4 +1,4 @@
-# src_landmark_detector.py
+# src/landmark_detector.py
 # Automatically localizes the four anatomical landmarks required for Hip-Knee (HKA) Angle calculation from 3D bone meshes.
 
 # Landmarks:
@@ -10,6 +10,20 @@
 import numpy as np
 import pyvista as pv
 from typing import Tuple, Dict
+
+# Robust percentile used instead of true min()/max() for Z-extent estimation.
+# A single stray/outlier point can move a true min or max arbitrarily far;
+# a 99.5th/0.5th percentile requires ~0.5% of all points to agree before the
+# extent moves, which is a much stronger safeguard on top of the mesh-level
+# connectivity filtering in mesh_processor.py (belt-and-suspenders, not a
+# replacement for it).
+ROBUST_PCT = 0.5  # percent
+
+
+def _robust_z_extent(pts: np.ndarray) -> Tuple[float, float]:
+    z_min = float(np.percentile(pts[:, 2], ROBUST_PCT))
+    z_max = float(np.percentile(pts[:, 2], 100 - ROBUST_PCT))
+    return z_min, z_max
 
 
 def fit_sphere_lstsq(vertices: np.ndarray) -> Tuple[np.ndarray, float]:
@@ -54,7 +68,7 @@ def find_hip_center(femur_mesh: pv.PolyData,
     """
 
     pts= np.array(femur_mesh.points)
-    z_min, z_max= pts[:, 2].min(), pts[:, 2].max()
+    z_min, z_max= _robust_z_extent(pts)
     threshold= z_max - proximal_fraction * (z_max - z_min)
     proximal_pts= pts[pts[:, 2] >= threshold]
 
@@ -70,11 +84,11 @@ def find_distal_femoral_center(femur_mesh: pv.PolyData,
 
     """
     Locates the distal femoral center (C_knee_f).
-    Centroid of the bottom "distal fraction" of the femur by Z. 
+    Centroid of the bottom "distal fraction" of the femur by Z.
     """
 
     pts= np.array(femur_mesh.points)
-    z_min, z_max= pts[:, 2].min(), pts[:, 2].max()
+    z_min, z_max= _robust_z_extent(pts)
     threshold= z_min + distal_fraction * (z_max - z_min)
     distal_pts= pts[pts[:, 2] <= threshold]
     center= np.mean(distal_pts, axis=0)     # mean across all the columns (x, y, z)
@@ -91,7 +105,7 @@ def find_proximal_tibial_center(tibia_mesh: pv.PolyData,
     """
 
     pts= np.array(tibia_mesh.points)
-    z_min, z_max= pts[:, 2].min(), pts[:, 2].max()
+    z_min, z_max= _robust_z_extent(pts)
     threshold= z_max - proximal_fraction * (z_max - z_min)
     proximal_pts= pts[pts[:, 2] >= threshold]
 
@@ -109,13 +123,13 @@ def find_ankle_center(tibia_mesh: pv.PolyData,
     """
 
     pts= np.array(tibia_mesh.points)
-    z_min, z_max= pts[:, 2].min(), pts[:, 2].max()
+    z_min, z_max= _robust_z_extent(pts)
     threshold= z_min + distal_fraction * (z_max - z_min)
     distal_pts= pts[pts[:, 2] <= threshold]
     medial= distal_pts[np.argmin(distal_pts[:, 0])]
     lateral= distal_pts[np.argmax(distal_pts[:, 0])]
 
-    center= (lateral + medial) / 2.0 
+    center= (lateral + medial) / 2.0
     print(f"C_ankle: [{center[0]:.1f}, {center[1]:.1f}, {center[2]:.1f}]")
 
     return center
@@ -142,6 +156,16 @@ def detect_all_landmarks(femur_mesh: pv.PolyData,
     C_knee_t     = find_proximal_tibial_center(tibia_mesh)
     C_ankle      = find_ankle_center(tibia_mesh)
 
+    knee_gap = float(np.linalg.norm(C_knee_f - C_knee_t))
+    if knee_gap > 30.0:
+        print(
+            f"\n  WARNING: C_knee_f and C_knee_t are {knee_gap:.1f} mm apart "
+            f"(expected <30mm for the same joint). This usually means debris "
+            f"is still present in one of the meshes, or the femur/tibia "
+            f"segmentations don't share a common coordinate frame. "
+            f"Inspect both meshes before trusting the HKA result."
+        )
+
     landmarks = {
         "C_hip":    C_hip,
         "C_knee_f": C_knee_f,
@@ -157,7 +181,7 @@ def detect_all_landmarks(femur_mesh: pv.PolyData,
 def visualize_landmarks(femur: pv.PolyData,
                         tibia: pv.PolyData,
                         landmark: Dict[str, np.ndarray]) -> None:
-    
+
     """
     Renders 3D meshes, landmark spheres, and mechanical axis lines.
     """
@@ -165,15 +189,15 @@ def visualize_landmarks(femur: pv.PolyData,
     plotter = pv.Plotter()
     plotter.add_mesh(femur, color="#E8C9A0", opacity=0.35)
     plotter.add_mesh(tibia, color="#C8D8E8", opacity=0.35)
-    
+
     colors = {"C_hip": "red", "C_knee_f": "orange", "C_knee_t": "cyan", "C_ankle": "blue"}
 
     for name, pt in landmark.items():
         if name != "R_hip":
             plotter.add_mesh(pv.Sphere(radius=8, center=pt), color=colors.get(name, "green"))
-            
+
     plotter.add_mesh(pv.Line(landmark["C_hip"], landmark["C_knee_f"]), color="red", line_width=4)
     plotter.add_mesh(pv.Line(landmark["C_ankle"], landmark["C_knee_t"]), color="blue", line_width=4)
     plotter.add_title("Landmarks & Mechanical Axes")
-    
+
     plotter.show()
