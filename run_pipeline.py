@@ -94,21 +94,31 @@ def run_pipeline(patient_id: str,
         save_path=f"{mesh_dir}/femur_left_processed.stl"
     )
 
-    # ── STAGE 2C: Split tibias and process left ────────────────────
+    # femur_label 75 = femur_left, 76 = femur_right — derive which side
+    # this patient is from the label you already pass in.
+    reference_is_left = (femur_label == 75)
+    if femur_label not in (75, 76):
+        raise ValueError(f"femur_label must be 75 (left) or 76 (right), got {femur_label}")
+    side_name = "left" if reference_is_left else "right"
+
+    # ── STAGE 2C: Split tibias and process the correct side ────────
     tibia_left_raw, tibia_right_raw = split_tibia(
         tibia_both=tibia_both_raw,
         femur_mesh=femur_proc,
+        reference_is_left=reference_is_left,
         save_dir=mesh_dir
     )
 
-    if not verify_tibia_split(tibia_left_raw, tibia_right_raw,  femur_mesh=femur_proc):
-        raise RuntimeError(f"Tibia split verification failed for    {patient_id}")
+    if not verify_tibia_split(tibia_left_raw, tibia_right_raw, femur_mesh=femur_proc,
+                               reference_is_left=reference_is_left):
+        raise RuntimeError(f"Tibia split verification failed for {patient_id}")
+
+    tibia_raw_matched = tibia_left_raw if reference_is_left else tibia_right_raw
 
     tibia_proc = process_mesh(
-        tibia_left_raw,
-        save_path=f"{mesh_dir}/tibia_left_processed.stl"
+        tibia_raw_matched,
+        save_path=f"{mesh_dir}/tibia_{side_name}_processed.stl"
     )
-
     # ── STAGE 3: Landmark Detection ────────────────────────────────
     print("\nSTAGE 3: Landmark Detection")
     print("-" * 40)
