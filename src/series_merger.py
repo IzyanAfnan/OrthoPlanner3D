@@ -22,6 +22,7 @@ from typing import Dict, Tuple
 import nibabel as nib
 import numpy as np
 from scipy.ndimage import zoom
+from scipy.ndimage import shift as ndi_shift
 
 
 def inspect_volumes(path_a: str, path_b: str) -> Dict:
@@ -253,6 +254,27 @@ def merge_ct_series(
             start = (-diff) // 2
             inf_resampled = inf_resampled[start : start + target_xy, start : start + target_xy, :]
 
+
+    # Pre-align physical X/Y world origins using the NIfTI affine translations
+    shift_x_mm = inf_aff[0, 3] - sup_aff[0, 3]
+    shift_y_mm = inf_aff[1, 3] - sup_aff[1, 3]
+    shift_x_vox = (shift_x_mm / sup_spacing[0]) * np.sign(sup_aff[0, 0])
+    shift_y_vox = (shift_y_mm / sup_spacing[1]) * np.sign(sup_aff[1, 1])
+
+    if abs(shift_x_vox) > 0.5 or abs(shift_y_vox) > 0.5:
+        print(f"Pre-aligning physical X/Y origin shift: dx={shift_x_mm:.1f} mm, dy={shift_y_mm:.1f} mm")
+        inf_resampled = ndi_shift(
+            inf_resampled,
+            shift=(shift_x_vox, shift_y_vox, 0.0),
+            order=resample_order,
+            mode="constant",
+            cval=-1024.0,
+        )    
+
+
+
+
+        
     if overlap_mm > 0:
         slice_above_sup = int(round((inf_z_max - sup_z_min) / z_step))
 
